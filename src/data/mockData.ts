@@ -50,7 +50,8 @@ export type Employee = {
   startDate: string;
   salary: number; // FCFA (total = somme des rubriques, y compris transport et prime non imposable)
   components: SalaryComponents; // détail des rubriques de paie
-  status: 'Actif' | 'En congé' | 'Suspendu';
+  status: 'Actif' | 'En congé' | 'Suspendu' | 'Démission' | 'Licencié';
+  exitFromMonth?: string;  // « AAAA-MM » — pour Démission / Licencié : paie vide à partir de ce mois (inclus)
   // Statut professionnel & catégorie (Côte d'Ivoire)
   professionalStatus: 'Cadre' | 'Agent de maitrise' | 'Ouvrier';
   category: string;          // catégorie/échelon saisie manuellement (ex: "M1", "5e A")

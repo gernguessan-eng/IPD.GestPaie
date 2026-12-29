@@ -704,11 +704,47 @@ function Avatar({ emp }: { emp: Employee }) {
   );
 }
 
+// Liste « Statut (présence) » + mois de sortie pour Démission / Licencié (paie vide à partir de ce mois).
+const EMPLOYEE_STATUSES: Employee['status'][] = ['Actif', 'En congé', 'Suspendu', 'Démission', 'Licencié'];
+function StatusField({ form, setForm }: { form: Partial<Employee>; setForm: (f: Partial<Employee>) => void }) {
+  const status = form.status || 'Actif';
+  const departed = status === 'Démission' || status === 'Licencié';
+  const thisMonth = new Date().toISOString().slice(0, 7);
+  return (
+    <div className="space-y-2">
+      <div className="space-y-1">
+        <label className="text-[11px] text-slate-500">Statut (présence)</label>
+        <select value={status}
+          onChange={e => {
+            const st = e.target.value as Employee['status'];
+            const out = st === 'Démission' || st === 'Licencié';
+            setForm({ ...form, status: st, exitFromMonth: out ? (form.exitFromMonth || thisMonth) : '' });
+          }}
+          className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl bg-slate-50">
+          {EMPLOYEE_STATUSES.map(st => <option key={st} value={st}>{st}</option>)}
+        </select>
+      </div>
+      {departed && (
+        <div className="rounded-xl border border-red-200 bg-red-50 p-3 space-y-1.5">
+          <label className="text-[11px] font-semibold text-red-700">Paie à zéro à partir du mois de</label>
+          <input type="month" value={form.exitFromMonth || thisMonth} onChange={e => setForm({ ...form, exitFromMonth: e.target.value })}
+            className="w-full px-3 py-2 text-xs border border-red-200 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-red-200" />
+          <p className="text-[10px] text-red-600">
+            À partir de ce mois (inclus), la fiche de paie de cet employé est vide : tous les montants sont à 0 dans « Paie », le bulletin, les charges sociales et le cumul annuel. Les mois précédents restent inchangés.
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function StatusBadge({ status }: { status: string }) {
   const map: Record<string, string> = {
     Actif: 'bg-emerald-100 text-emerald-700 border-emerald-200',
     'En congé': 'bg-amber-100 text-amber-700 border-amber-200',
     Suspendu: 'bg-red-100 text-red-700 border-red-200',
+    Démission: 'bg-slate-200 text-slate-700 border-slate-300',
+    Licencié: 'bg-rose-100 text-rose-700 border-rose-300',
     Accepté: 'bg-emerald-100 text-emerald-700 border-emerald-200',
     'En attente': 'bg-amber-100 text-amber-700 border-amber-200',
     Refusé: 'bg-red-100 text-red-700 border-red-200',
@@ -735,7 +771,7 @@ function formatMoney(n: number | null | undefined): string {
 function DashboardPage({ filtered }: { filtered: Employee[] }) {
   const acts = filtered.filter((e) => e.status === 'Actif').length;
   const inLeave = employees.filter((e) => e.status === 'En congé').length;
-  const totalSalary = filtered.reduce((acc, e) => acc + e.salary, 0);
+  const totalSalary = filtered.filter(e => e.status !== 'Démission' && e.status !== 'Licencié').reduce((acc, e) => acc + e.salary, 0);
 
   return (
     <div className="space-y-6">
@@ -1123,7 +1159,7 @@ function EmployeesPage({ filtered }: { filtered: Employee[] }) {
           <InputField label="Date d'embauche" type="date" value={form.startDate || ''} onChange={v => setForm({ ...form, startDate: v })} />
           <EmployeeExtraFields form={form} setForm={setForm} onLogo={handleLogoUpload} />
           <SalaryComponentsForm comp={comp} onChange={setComp} startDate={form.startDate} />
-          <div className="space-y-1"><label className="text-[11px] text-slate-500">Statut (présence)</label><select value={form.status || 'Actif'} onChange={e => setForm({ ...form, status: e.target.value as Employee['status'] })} className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl bg-slate-50"><option>Actif</option><option>En congé</option><option>Suspendu</option></select></div>
+          <StatusField form={form} setForm={setForm} />
           <button onClick={doAdd} className="w-full py-2.5 bg-gradient-to-r from-orange-500 to-orange-600 text-white text-xs font-bold rounded-xl">Enregistrer</button>
         </div>
       </Modal>
@@ -1143,7 +1179,7 @@ function EmployeesPage({ filtered }: { filtered: Employee[] }) {
           <InputField label="Date embauche" type="date" value={form.startDate || ''} onChange={v => setForm({ ...form, startDate: v })} />
           <EmployeeExtraFields form={form} setForm={setForm} onLogo={handleLogoUpload} />
           <SalaryComponentsForm comp={comp} onChange={setComp} startDate={form.startDate} />
-          <div className="space-y-1"><label className="text-[11px] text-slate-500">Statut (présence)</label><select value={form.status || 'Actif'} onChange={e => setForm({ ...form, status: e.target.value as Employee['status'] })} className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl bg-slate-50"><option>Actif</option><option>En congé</option><option>Suspendu</option></select></div>
+          <StatusField form={form} setForm={setForm} />
           <div className="flex gap-2 pt-2">
             <button onClick={doEdit} className="flex-1 py-2.5 bg-gradient-to-r from-orange-500 to-orange-600 text-white text-xs font-bold rounded-xl flex items-center justify-center gap-1.5"><Ico name="save" size={14} /> Enregistrer</button>
             <button onClick={() => setEditModal(null)} className="px-4 py-2.5 bg-slate-100 text-slate-600 text-xs font-bold rounded-xl hover:bg-slate-200">Annuler</button>
@@ -1330,6 +1366,7 @@ type PayrollRow = {
   ancienneteAmount: number; ancienneteRatePct: number; joursPayes: number; joursNonPayes: number;
   baseSalaryProrated: number; sursalaireProrated: number;
   social: SocialDeductions; hasData: boolean;
+  primeFonction?: number; primeFonctionNonImposable?: number; departed?: boolean;
 };
 
 // Calcule la paie RÉELLE d'un employé sur une période donnée, à partir de la saisie manuelle
@@ -1339,7 +1376,19 @@ type PayrollRow = {
 // sociales" et le "Livre de paie en fin d'année", pour garantir des montants identiques partout.
 // hasData = true si une saisie manuelle existe pour ce mois (sinon le calcul retombe par
 // défaut sur un mois complet, comme si l'employé avait été présent).
-function computeEmployeePayrollForPeriod(emp: Employee, periodStart: string, periodEnd: string) {
+// Démission / licenciement : à partir du mois de sortie (emp.exitFromMonth, « AAAA-MM »), la
+// fiche de paie est VIDE — tous les montants du mois sont à 0 (gains, retenues, net, charges),
+// dans la page « Paie », le bulletin, les exports, « Charges sociales » et le cumul annuel.
+// Sans mois renseigné, tous les mois sont vides. Les mois précédents gardent leurs montants.
+function isDepartedInMonth(emp: Employee, yearMonth: string): boolean {
+  if (emp.status !== 'Démission' && emp.status !== 'Licencié') return false;
+  return yearMonth >= (emp.exitFromMonth || '0000-00');
+}
+const ZERO_COMPONENTS: SalaryComponents = {
+  baseSalary: 0, sursalaire: 0, seniority: 0, housing: 0, transport: 0, representation: 0, responsibility: 0,
+  performance: 0, boisson: 0, other: 0, primeFonctionNonImposable: 0, indemniteResponsabiliteNonTaxable: 0,
+};
+function computeEmployeePayrollForPeriod(emp: Employee, periodStart: string, periodEnd: string, opts?: { ignoreDeparture?: boolean }) {
   // Garde-fou : un employé créé/importé avec des données de salaire incomplètes ou
   // manquantes (ex. document Firestore partiellement écrit) ne doit jamais faire planter
   // toute l'application — on retombe sur des valeurs à 0 plutôt que de lever une exception.
@@ -1348,6 +1397,18 @@ function computeEmployeePayrollForPeriod(emp: Employee, periodStart: string, per
   const yearMonth = periodStart.slice(0, 7);
   const override = payrollOverrides.find(o => o.employeeId === emp.id && o.yearMonth === yearMonth);
   const hasData = !!override;
+
+  if (!opts?.ignoreDeparture && isDepartedInMonth(emp, yearMonth)) {
+    // Même employé, rubriques et retenues fixes remises à zéro : tous les montants calculés sont nuls.
+    const zeroEmp: Employee = { ...emp, components: ZERO_COMPONENTS, salary: 0, cnamAmount: 0, pret: 0, acompte: 0, assurance: 0 };
+    const social: SocialDeductions = { ...computeSocialDeductions(zeroEmp, 0, 0), ricf: 0, its: 0 };
+    return {
+      dailyRate: 0, hourlyRate: 0, heuresSup: 0, ot: emptyOvertime(), deduction: 0, overtimePay: 0, netToPay: 0,
+      ancienneteAmount: 0, ancienneteRatePct: 0, joursPayes: 0, joursNonPayes: JOURS_MOIS_PAIE,
+      baseSalaryProrated: 0, sursalaireProrated: 0, social, hasData,
+      primeFonction: 0, primeFonctionNonImposable: 0, departed: true,
+    };
+  }
 
   const ot: OvertimeHours = override ? override.overtime : emptyOvertime();
   const heuresSup = ot.h15 + ot.h50 + ot.h75 + ot.h100 + ot.h200;
@@ -1395,6 +1456,9 @@ function computeEmployeePayrollForPeriod(emp: Employee, periodStart: string, per
     dailyRate, hourlyRate, heuresSup, ot, deduction, overtimePay, netToPay,
     ancienneteAmount, ancienneteRatePct, joursPayes, joursNonPayes, baseSalaryProrated, sursalaireProrated,
     social, hasData,
+    primeFonction: primeFonctionImposable + autresPrimesImposables,
+    primeFonctionNonImposable: c.primeFonctionNonImposable || 0,
+    departed: false,
   };
 }
 
@@ -1436,7 +1500,7 @@ type SlipLine = { code?: string; label: string; base?: number; taux?: string; ga
 // « tous les bulletins » de la page Paie — afin qu'aucun écart ne soit possible entre eux.
 function computeSlipData(row: PayrollRow) {
   const { emp, ot, ancienneteAmount, ancienneteRatePct, social, joursPayes, baseSalaryProrated, sursalaireProrated } = row;
-  const c = getComponents(emp);
+  const c = row.departed ? ZERO_COMPONENTS : getComponents(emp);
   const { brutImposable, totalBrut, parts, impotsBrut, ricf, its, cnps, cnam, pret, acompte, assurance, totalRetenues, transportNonImposable, netAPayer } = social;
   const primeFonctionImposable = c.representation + c.responsibility;
 
@@ -1690,13 +1754,18 @@ function PaySlipModal({ row, periodStart, periodEnd, onClose }: { row: PayrollRo
               <div className="flex justify-between"><span className="text-slate-500">Chef de famille :</span><span className="font-semibold text-slate-700">{emp.chefDeFamille ? 'Oui' : 'Non'}</span></div>
             </div>
 
+            {row.departed && (
+              <div className="px-4 py-2 bg-red-50 border-b border-red-200 text-[10px] text-red-700">
+                ⚠ Employé <b>{emp.status === 'Licencié' ? 'licencié' : 'démissionnaire'}</b> — fiche de paie vide : tous les montants de ce mois sont à 0 (voir « Solde de tout compte »).
+              </div>
+            )}
             {/* Bandeau jours payés — reflète la saisie manuelle du mois dans "Paie" */}
-            {hasData && joursNonPayes > 0 && (
+            {hasData && !row.departed && joursNonPayes > 0 && (
               <div className="px-4 py-2 bg-amber-50 border-b border-amber-200 text-[10px] text-amber-800">
                 ⚠ Paie calculée sur <b>{joursPayes} jour(s) payé(s) sur {JOURS_MOIS_PAIE}</b> (saisie manuelle du mois) — {joursNonPayes} j non payé(s).
               </div>
             )}
-            {!hasData && (
+            {!hasData && !row.departed && (
               <div className="px-4 py-2 bg-slate-50 border-b border-slate-200 text-[10px] text-slate-500">
                 ℹ Aucune saisie manuelle pour ce mois dans "Paie" — paie calculée sur un mois complet ({JOURS_MOIS_PAIE} j) par défaut.
               </div>
@@ -1864,9 +1933,9 @@ function PayePage({ filtered }: { filtered: Employee[] }) {
     sursalaire: sum(r => r.sursalaireProrated),
     heureSuppl: sum(r => r.overtimePay),
     anciennete: sum(r => r.ancienneteAmount),
-    primeNonImp: sum(r => getComponents(r.emp).primeFonctionNonImposable),
+    primeNonImp: sum(r => r.primeFonctionNonImposable),
     indemniteRespNonTax: sum(r => r.social.indemniteRespNonTaxable),
-    primeFonction: sum(r => { const c = getComponents(r.emp); return c.representation + c.responsibility + c.housing + c.performance + c.boisson + c.other; }),
+    primeFonction: sum(r => r.primeFonction),
     totalBrut: sum(r => r.social.totalBrut),
     brutImposable: sum(r => r.social.brutImposable),
     brutSocial: sum(r => r.social.brutSocial),
@@ -1969,25 +2038,24 @@ function PayePage({ filtered }: { filtered: Employee[] }) {
             <tbody className="divide-y divide-slate-100">
               {payroll.map((r, i) => {
                 const { emp, social, ancienneteAmount, ancienneteRatePct, netToPay } = r;
-                const c = getComponents(emp);
                 const { months } = computeAncienneteRate(emp.startDate, periodEnd);
-                const primeFonction = c.representation + c.responsibility + c.housing + c.performance + c.boisson + c.other;
+                const primeFonction = r.primeFonction;
                 return (
                   <tr key={emp.id} className="hover:bg-orange-50/60 cursor-pointer" onClick={() => setPayslip(r)} title="Cliquez pour voir le bulletin de paie">
                     <td className="px-2.5 py-2 text-[11px] text-slate-500">{i + 1}</td>
                     <td className="px-2.5 py-2 text-[11px] text-slate-600 whitespace-nowrap">{emp.matricule || '—'}</td>
                     <td className="px-2.5 py-2 text-[11px] font-semibold text-slate-700 whitespace-nowrap">{emp.lastName}</td>
-                    <td className="px-2.5 py-2 text-[11px] text-slate-700 whitespace-nowrap">{emp.firstName}</td>
+                    <td className="px-2.5 py-2 text-[11px] text-slate-700 whitespace-nowrap">{emp.firstName}{r.departed && <span className="ml-1.5 align-middle"><StatusBadge status={emp.status} /></span>}</td>
                     <td className="px-2.5 py-2 text-center whitespace-nowrap" onClick={e => e.stopPropagation()}>
-                      <input type="number" min={0} max={JOURS_MOIS_PAIE} value={r.joursPayes}
+                      <input type="number" min={0} max={JOURS_MOIS_PAIE} value={r.joursPayes} disabled={r.departed}
                         onChange={e => saveOverride(emp.id, { joursPayes: Math.max(0, Math.min(JOURS_MOIS_PAIE, Number(e.target.value))) })}
                         className={cn('w-14 px-1.5 py-1 text-[11px] text-center border rounded-lg focus:outline-none focus:ring-2 focus:ring-orange-300',
                           r.joursNonPayes > 0 ? 'border-amber-300 bg-amber-50 text-amber-700 font-semibold' : 'border-slate-200 bg-slate-50')} />
                       <span className="text-slate-300 text-[9px]"> /{JOURS_MOIS_PAIE}</span>
                     </td>
                     <td className="px-2.5 py-2 text-center whitespace-nowrap" onClick={e => e.stopPropagation()}>
-                      <button onClick={() => setOtEditor({ emp, overtime: r.ot })}
-                        className={cn('px-2 py-1 text-[11px] rounded-lg border font-semibold',
+                      <button onClick={() => setOtEditor({ emp, overtime: r.ot })} disabled={r.departed}
+                        className={cn('px-2 py-1 text-[11px] rounded-lg border font-semibold disabled:opacity-50 disabled:cursor-not-allowed',
                           r.heuresSup > 0 ? 'border-indigo-300 bg-indigo-50 text-indigo-700' : 'border-slate-200 bg-slate-50 text-slate-400')}>
                         {r.heuresSup > 0 ? `${r.heuresSup} h` : '—'}
                       </button>
@@ -1996,7 +2064,7 @@ function PayePage({ filtered }: { filtered: Employee[] }) {
                     <LP_Td value={r.sursalaireProrated} />
                     <LP_Td value={r.overtimePay} />
                     <LP_Td value={ancienneteAmount} />
-                    <LP_Td value={c.primeFonctionNonImposable} />
+                    <LP_Td value={r.primeFonctionNonImposable} />
                     <LP_Td value={social.indemniteRespNonTaxable} colorClass="text-purple-600" />
                     <LP_Td value={primeFonction} />
                     <LP_Td value={social.totalBrut} bold colorClass="text-emerald-700" />
@@ -2360,7 +2428,6 @@ function SocialChargesPage({ filtered, mode, periodLabel }: { filtered: Employee
 // sur les 12 mois de l'année — chaque mois est calculé séparément à partir des
 // présences réellement saisies (mêmes fonctions que "Paie"), puis additionné.
 function cumulateAnnualPayroll(emp: Employee, months: { start: string; end: string; label: string }[]) {
-  const c = getComponents(emp);
   const acc = {
     baseSalary: 0, sursalaire: 0, overtimePay: 0, ancienneteAmount: 0, primeFonction: 0,
     totalBrut: 0, brutImposable: 0, brutSocial: 0,
@@ -2370,7 +2437,6 @@ function cumulateAnnualPayroll(emp: Employee, months: { start: string; end: stri
     totalGeneral: 0,
   };
   let moisAvecDonnees = 0;
-  const primeFonctionMensuelle = c.representation + c.responsibility + c.housing + c.performance + c.boisson + c.other;
 
   months.forEach(m => {
     const r = computeEmployeePayrollForPeriod(emp, m.start, m.end);
@@ -2385,7 +2451,7 @@ function cumulateAnnualPayroll(emp: Employee, months: { start: string; end: stri
     acc.sursalaire += r.sursalaireProrated;
     acc.overtimePay += r.overtimePay;
     acc.ancienneteAmount += r.ancienneteAmount;
-    acc.primeFonction += primeFonctionMensuelle;
+    acc.primeFonction += r.primeFonction;
     acc.totalBrut += s.totalBrut;
     acc.brutImposable += s.brutImposable;
     acc.brutSocial += s.brutSocial;
@@ -2485,7 +2551,7 @@ function ReconstitutionPage({ filtered }: { filtered: Employee[] }) {
     const [y, m] = ym.split('-').map(Number);
     const r = monthRange(y, m);
     const c = getComponents(emp);
-    const p = computeEmployeePayrollForPeriod(emp, r.start, r.end);
+    const p = computeEmployeePayrollForPeriod(emp, r.start, r.end, { ignoreDeparture: true });
     setJoursPayes(Math.max(1, p.joursPayes));
     setOt({ ...p.ot });
     setAncienneteRatePct(p.ancienneteRatePct);
@@ -2872,7 +2938,7 @@ function SoldeToutComptePage({ filtered }: { filtered: Employee[] }) {
       const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
       if (ym < floorYm) continue;
       const r = monthRange(d.getFullYear(), d.getMonth() + 1);
-      rows.push({ ym, brut: computeEmployeePayrollForPeriod(selectedEmp, r.start, r.end).social.totalBrut });
+      rows.push({ ym, brut: computeEmployeePayrollForPeriod(selectedEmp, r.start, r.end, { ignoreDeparture: true }).social.totalBrut });
     }
     patch({ mois: [...rows, ...emptyMois()].slice(0, MOIS_ROWS) });
   }

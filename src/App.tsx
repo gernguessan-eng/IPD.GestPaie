@@ -1367,6 +1367,7 @@ type PayrollRow = {
   baseSalaryProrated: number; sursalaireProrated: number;
   social: SocialDeductions; hasData: boolean;
   primeFonction?: number; primeFonctionNonImposable?: number; departed?: boolean;
+  annualMonths?: { start: string; end: string; label: string }[];  // renseigné ⇒ bulletin CUMULÉ de ces mois (Livre de paie fin d'année)
 };
 
 // Calcule la paie RÉELLE d'un employé sur une période donnée, à partir de la saisie manuelle
@@ -1498,7 +1499,7 @@ type SlipLine = { code?: string; label: string; base?: number; taux?: string; ga
 // Toutes les valeurs dérivées d'un bulletin (rubriques de gains/retenues, charges patronales,
 // site…). Source unique, partagée par l'affichage du bulletin, son export Excel/CSV et l'export
 // « tous les bulletins » de la page Paie — afin qu'aucun écart ne soit possible entre eux.
-function computeSlipData(row: PayrollRow) {
+function computeMonthlySlipData(row: PayrollRow) {
   const { emp, ot, ancienneteAmount, ancienneteRatePct, social, joursPayes, baseSalaryProrated, sursalaireProrated } = row;
   const c = row.departed ? ZERO_COMPONENTS : getComponents(emp);
   const { brutImposable, totalBrut, parts, impotsBrut, ricf, its, cnps, cnam, pret, acompte, assurance, totalRetenues, transportNonImposable, netAPayer } = social;
@@ -1557,6 +1558,54 @@ function computeSlipData(row: PayrollRow) {
   };
 }
 
+// Bulletin CUMULÉ (Livre de paie fin d'année) : mêmes rubriques que le bulletin mensuel, chacune
+// étant la SOMME des mois réellement saisis dans « Paie » (un mois sans saisie n'est pas compté,
+// un mois de démission/licenciement compte pour 0). Même source de calcul que les bulletins
+// mensuels et que le cumul du tableau : aucun écart possible.
+function computeAnnualSlipData(row: PayrollRow): ReturnType<typeof computeMonthlySlipData> {
+  const { emp } = row;
+  const months = row.annualMonths || [];
+  const gains = new Map<string, SlipLine>();
+  const retenues = new Map<string, SlipLine>();
+  const mergeTaux = (a?: string, b?: string) => {
+    const ra = a?.match(/^(\d+(?:[.,]\d+)?) (j|h)$/), rb = b?.match(/^(\d+(?:[.,]\d+)?) (j|h)$/);
+    if (ra && rb && ra[2] === rb[2]) return `${parseFloat(ra[1].replace(',', '.')) + parseFloat(rb[1].replace(',', '.'))} ${ra[2]}`;
+    return b || a;
+  };
+  const add = (map: Map<string, SlipLine>, l: SlipLine) => {
+    const k = `${l.code || ''}|${l.label}`;
+    const cur = map.get(k);
+    if (!cur) { map.set(k, { ...l }); return; }
+    const plus = (x?: number, y?: number) => (x === undefined && y === undefined ? undefined : (x ?? 0) + (y ?? 0));
+    cur.base = plus(cur.base, l.base);
+    cur.gain = plus(cur.gain, l.gain);
+    cur.retenue = plus(cur.retenue, l.retenue);
+    cur.taux = mergeTaux(cur.taux, l.taux);
+  };
+  const tot = { brutImposable: 0, totalBrut: 0, impotsBrut: 0, ricf: 0, its: 0, cnps: 0, cnam: 0, pret: 0, acompte: 0, assurance: 0, totalRetenues: 0, transportNonImposable: 0, netAPayer: 0,
+    cnpsPatronal: 0, prestationFamiliale: 0, accidentTravail: 0, isLocal: 0, taxeApprentissage: 0, taxeFPC: 0, primeFonctionImposable: 0 };
+  let parts = 0;
+  let transportRow: SlipLine | null = null;
+  let site: ReturnType<typeof computeMonthlySlipData>['site'];
+  months.forEach(m => {
+    const r = computeEmployeePayrollForPeriod(emp, m.start, m.end);
+    if (!r.hasData) return;
+    const d = computeMonthlySlipData({ emp, ...r } as PayrollRow);
+    d.gainRows.forEach(l => add(gains, l));
+    d.retenueRows.forEach(l => add(retenues, l));
+    if (d.transportRow) { transportRow = transportRow ? { ...transportRow, gain: (transportRow.gain ?? 0) + (d.transportRow.gain ?? 0) } : { ...d.transportRow }; }
+    (Object.keys(tot) as (keyof typeof tot)[]).forEach(k => { tot[k] += d[k] as number; });
+    parts = d.parts; site = d.site;
+  });
+  return {
+    c: ZERO_COMPONENTS, ...tot, parts, site: site ?? sites.find(x => x.id === emp.siteId),
+    gainRows: [...gains.values()], retenueRows: [...retenues.values()], transportRow,
+  } as ReturnType<typeof computeMonthlySlipData>;
+}
+function computeSlipData(row: PayrollRow) {
+  return row.annualMonths ? computeAnnualSlipData(row) : computeMonthlySlipData(row);
+}
+
 // Feuille Excel d'UN bulletin de paie (A4 portrait, ajustée sur une seule page).
 function payslipSheet(row: PayrollRow, periodStart: string, periodEnd: string, image: XImage | null = null): XlsxOptions {
   const { emp } = row;
@@ -1580,7 +1629,7 @@ function payslipSheet(row: PayrollRow, periodStart: string, periodEnd: string, i
   rows.push([{ s: 'default' }, { v: `${site?.address || ''}, ${site?.city || ''}`, span: 5 }]);
   rows.push([{ s: 'default' }, { v: `CNPS employeur : ${site?.cnpsEmployeur || '—'} · N° Contribuable : ${site?.numeroContribuable || '—'}`, span: 5 }]);
   rows.push(blank());
-  rows.push([{ v: `BULLETIN DE PAIE — Du ${fmt(periodStart)} au ${fmt(periodEnd)}`, s: 'title', span: 6 }]);
+  rows.push([{ v: `BULLETIN DE PAIE${row.annualMonths ? ' CUMULÉ' : ''} — Du ${fmt(periodStart)} au ${fmt(periodEnd)}`, s: 'title', span: 6 }]);
   rows.push(blank());
   rows.push([
     { v: 'Matricule', s: 'label' }, { v: emp.matricule || '—', s: 'text' },
@@ -1631,6 +1680,8 @@ function payslipSheet(row: PayrollRow, periodStart: string, periodEnd: string, i
 function PaySlipModal({ row, periodStart, periodEnd, onClose }: { row: PayrollRow; periodStart: string; periodEnd: string; onClose: () => void; }) {
   const { emp, netToPay, joursPayes, joursNonPayes, hasData } = row;
   const isCadre = emp.professionalStatus === 'Cadre';
+  const annual = !!row.annualMonths;
+  const nbMoisCumul = annual ? row.annualMonths!.filter(m => computeEmployeePayrollForPeriod(emp, m.start, m.end).hasData).length : 0;
   const [exportOpen, setExportOpen] = useState(false);
 
   const {
@@ -1640,7 +1691,7 @@ function PaySlipModal({ row, periodStart, periodEnd, onClose }: { row: PayrollRo
 
   // Nom de fichier directement lisible : Nom_Prénom_du_<période>_au_<période>
   const slipFileBase = sanitizeFilenamePart(
-    `${emp.lastName || 'Nom'}_${emp.firstName || 'Prenom'}_du_${periodStart}_au_${periodEnd}`
+    `${emp.lastName || 'Nom'}_${emp.firstName || 'Prenom'}${annual ? '_cumul' : ''}_du_${periodStart}_au_${periodEnd}`
   );
 
   // Export Excel : vrai classeur .xlsx (généré sans dépendance, voir src/lib/xlsx.ts).
@@ -1658,7 +1709,7 @@ function PaySlipModal({ row, periodStart, periodEnd, onClose }: { row: PayrollRo
     const rows: string[] = [];
     const csvLine = (...cells: (string | number)[]) => rows.push(cells.map(v => `"${String(v).replace(/"/g, '""')}"`).join(';'));
     csvLine(site?.name || '', '', '', '', '', '');
-    csvLine('Bulletin de paie', `Du ${fmt(periodStart)}`, `Au ${fmt(periodEnd)}`);
+    csvLine(annual ? 'Bulletin de paie CUMULÉ' : 'Bulletin de paie', `Du ${fmt(periodStart)}`, `Au ${fmt(periodEnd)}`);
     csvLine('Matricule', emp.matricule || '—', 'Nom & Prénom', `${emp.lastName} ${emp.firstName}`);
     csvLine('Fonction', emp.position, 'Catégorie', emp.category || '—');
     csvLine('');
@@ -1689,7 +1740,7 @@ function PaySlipModal({ row, periodStart, periodEnd, onClose }: { row: PayrollRo
       <div className="print-area relative bg-white rounded-2xl shadow-2xl w-full max-w-3xl max-h-[92vh] overflow-y-auto print:max-w-none print:max-h-none print:h-auto print:w-full print:overflow-visible print:shadow-none print:rounded-none" style={{ ['--slip-zoom' as string]: slipPrintZoom }}>
         {/* En-tête modale */}
         <div className="no-print sticky top-0 bg-white px-6 py-3 border-b border-slate-100 flex items-center justify-between z-10">
-          <h3 className="text-sm font-bold text-slate-800">Bulletin de paie {isCadre ? '— CADRE' : `— ${emp.professionalStatus.toUpperCase()}`}</h3>
+          <h3 className="text-sm font-bold text-slate-800">Bulletin de paie {annual ? 'CUMULÉ — ' : ''}{isCadre ? 'CADRE' : emp.professionalStatus.toUpperCase()}</h3>
           <div className="flex items-center gap-2">
             <button onClick={() => window.print()} className="px-3 py-1.5 text-[11px] font-semibold bg-slate-100 text-slate-600 rounded-lg hover:bg-slate-200 flex items-center gap-1.5"><Ico name="print" size={13} /> Imprimer / PDF</button>
             <div className="relative">
@@ -1731,10 +1782,10 @@ function PaySlipModal({ row, periodStart, periodEnd, onClose }: { row: PayrollRo
                 </div>
               </div>
               <div className={cn('bulletin-badge text-center px-4 py-2 rounded-lg', isCadre ? 'bg-indigo-100' : 'bg-slate-200')}>
-                <p className="text-[10px] font-bold text-slate-700 uppercase">Bulletin de paie</p>
+                <p className="text-[10px] font-bold text-slate-700 uppercase">Bulletin de paie{annual ? ' cumulé' : ''}</p>
                 <p className="text-[10px] text-slate-600">Du {fmt(periodStart)}</p>
                 <p className="text-[10px] text-slate-600">Au {fmt(periodEnd)}</p>
-                <p className="text-[9px] text-slate-500 mt-0.5">Type de paie : Mensuel</p>
+                <p className="text-[9px] text-slate-500 mt-0.5">{annual ? `Type de paie : Cumul (${nbMoisCumul} mois)` : 'Type de paie : Mensuel'}</p>
               </div>
             </div>
 
@@ -1754,18 +1805,23 @@ function PaySlipModal({ row, periodStart, periodEnd, onClose }: { row: PayrollRo
               <div className="flex justify-between"><span className="text-slate-500">Chef de famille :</span><span className="font-semibold text-slate-700">{emp.chefDeFamille ? 'Oui' : 'Non'}</span></div>
             </div>
 
-            {row.departed && (
+            {annual && (
+              <div className="px-4 py-2 bg-indigo-50 border-b border-indigo-200 text-[10px] text-indigo-800">
+                Σ Bulletin <b>cumulé</b> : somme des <b>{nbMoisCumul} mois saisis dans « Paie »</b> sur {row.annualMonths!.length} (du {fmt(periodStart)} au {fmt(periodEnd)}). Les mois sans saisie ne sont pas comptés ; un mois de démission/licenciement compte pour 0.
+              </div>
+            )}
+            {row.departed && !annual && (
               <div className="px-4 py-2 bg-red-50 border-b border-red-200 text-[10px] text-red-700">
                 ⚠ Employé <b>{emp.status === 'Licencié' ? 'licencié' : 'démissionnaire'}</b> — fiche de paie vide : tous les montants de ce mois sont à 0 (voir « Solde de tout compte »).
               </div>
             )}
             {/* Bandeau jours payés — reflète la saisie manuelle du mois dans "Paie" */}
-            {hasData && !row.departed && joursNonPayes > 0 && (
+            {!annual && hasData && !row.departed && joursNonPayes > 0 && (
               <div className="px-4 py-2 bg-amber-50 border-b border-amber-200 text-[10px] text-amber-800">
                 ⚠ Paie calculée sur <b>{joursPayes} jour(s) payé(s) sur {JOURS_MOIS_PAIE}</b> (saisie manuelle du mois) — {joursNonPayes} j non payé(s).
               </div>
             )}
-            {!hasData && !row.departed && (
+            {!annual && !hasData && !row.departed && (
               <div className="px-4 py-2 bg-slate-50 border-b border-slate-200 text-[10px] text-slate-500">
                 ℹ Aucune saisie manuelle pour ce mois dans "Paie" — paie calculée sur un mois complet ({JOURS_MOIS_PAIE} j) par défaut.
               </div>
@@ -3137,7 +3193,7 @@ function LivreFinAnneePage({ filtered }: { filtered: Employee[] }) {
           className="px-3 py-2 text-xs border border-slate-200 rounded-xl bg-slate-50 focus:outline-none focus:ring-2 focus:ring-orange-300">
           {yearOptions.map(y => <option key={y} value={y}>{y}</option>)}
         </select>
-        <span className="text-[10px] text-slate-400 ml-2">Cumul Janvier → Décembre {year} · cliquez sur une ligne pour voir le bulletin de décembre</span>
+        <span className="text-[10px] text-slate-400 ml-2">Cumul Janvier → Décembre {year} · cliquez sur une ligne pour voir le bulletin cumulé de l'année</span>
       </div>
 
       {/* Cartes statistiques globales */}
@@ -3212,8 +3268,8 @@ function LivreFinAnneePage({ filtered }: { filtered: Employee[] }) {
                 const { emp } = r;
                 return (
                   <tr key={emp.id} className="hover:bg-orange-50/60 cursor-pointer"
-                    onClick={() => setPayslip({ ...computeEmployeePayrollForPeriod(emp, months[11].start, decEnd), emp } as PayrollRow)}
-                    title="Cliquez pour voir le bulletin de paie de décembre">
+                    onClick={() => setPayslip({ ...computeEmployeePayrollForPeriod(emp, months[11].start, decEnd), emp, annualMonths: months, netToPay: r.netToPay, hasData: true, departed: false } as PayrollRow)}
+                    title="Cliquez pour voir le bulletin de paie cumulé de l'année">
                     <td className="px-2.5 py-2 text-[11px] text-slate-500">{i + 1}</td>
                     <td className="px-2.5 py-2 text-[11px] font-semibold text-slate-700 whitespace-nowrap">{emp.lastName}</td>
                     <td className="px-2.5 py-2 text-[11px] text-slate-700 whitespace-nowrap">{emp.firstName}</td>
@@ -3296,8 +3352,8 @@ function LivreFinAnneePage({ filtered }: { filtered: Employee[] }) {
         ⚠ Montants cumulés mois par mois à partir de la <b>saisie manuelle</b> (comme dans "Paie") ; pour un mois sans aucune saisie, le calcul retombe par défaut sur le salaire de base. Le plafond CNPS ({formatFCFA(CNPS_PLAFOND)}) est appliqué mois par mois, conformément à la réglementation. Faites valider ces montants par un expert-comptable ou directement auprès de la DGI / CNPS / FDFP avant toute déclaration de fin d'année.
       </div>
 
-      {/* Fiche de paie (bulletin de décembre) */}
-      {payslip && <PaySlipModal row={payslip} periodStart={months[11].start} periodEnd={decEnd} onClose={() => setPayslip(null)} />}
+      {/* Fiche de paie (bulletin CUMULÉ de l'année) */}
+      {payslip && <PaySlipModal row={payslip} periodStart={months[0].start} periodEnd={decEnd} onClose={() => setPayslip(null)} />}
     </div>
   );
 }
